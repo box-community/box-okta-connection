@@ -1,20 +1,16 @@
 # Connect Okta identities to Box App Users
 
-A minimal, runnable Flask app that signs users in with Okta, finds or
-creates a matching Box App User, and makes Box API calls scoped to that
-user.
+A minimal, runnable Flask app that signs people in with your company Okta
+organization, then finds or creates a matching Box App User and makes Box
+API calls scoped to that user.
 
-[Okta](https://www.okta.com/) is an access management and identity
-platform. Companies use it so people can sign in to many applications
-with one set of credentials and a single secure dashboard. When you
-connect Okta to a custom Box application, Okta becomes the single
-sign-on mechanism for your app, and every Okta user gets a matching Box
-identity behind the scenes.
+You need an Okta administrator for that organization. Creating the app
+integration happens in the Okta Admin Console.
 
 That matching identity is a Box App User: an account that exists only
-inside your application and has no Box login of its own. You bind the
-two records together with `external_app_user_id`, which stores the Okta
-user ID (`sub`) on the Box user. From then on, one Okta user always
+inside your application and has no Box login of its own. You bind the two
+records together with `external_app_user_id`, which stores the Okta user
+ID (`sub`) on the Box user. The app looks up that ID so one Okta user
 resolves to one Box user, and you can make Box API calls as that person
 rather than as your application.
 
@@ -22,8 +18,7 @@ This is the companion repository to the tutorial:
 **[Connect Okta identities to Box App Users](https://developer.box.com/tutorials/connect-okta-to-app-users)**.
 
 To keep the focus on the identity flow, this app has no user interface.
-It returns plain text to the browser and writes progress to the
-terminal.
+It returns plain text to the browser and writes progress to the terminal.
 
 ## What it does
 
@@ -33,15 +28,20 @@ terminal.
 | Look up the Box App User | `GET /2.0/users?external_app_user_id={sub}` |
 | Provision on first sign-in | `POST /2.0/users` with `is_platform_access_only` |
 | Act as that user | CCG `with_user_subject`, then `GET /2.0/users/me` |
+| Sign out of Flask and Okta | `/sign-out` redirects to Okta's `end_session_endpoint` |
 
-The app prints `New user created: {{USERNAME}}` on the first sign-in and
-`Hello {{USERNAME}}` on every sign-in after that.
+On the first sign-in the browser displays both `New user created:
+{{USERNAME}}` and `Hello {{USERNAME}}`. Later sign-ins display only
+`Hello {{USERNAME}}`. The hello line is the call as that user, so a
+broken user-token setting fails on the first visit instead of looking
+successful.
 
 ## Project layout
 
 ```
 box-okta-connection/
 ├── server.py                       # Flask app, OIDC routes, Box lookup/provision
+├── seed.py                         # Optional: create the App User before first sign-in
 ├── config.py.example               # Flask session key + Box CCG credentials
 ├── client_secrets.json.example     # Okta OIDC client ID, secret, issuer
 ├── requirements.txt
@@ -57,15 +57,12 @@ running. Both hold secrets and are gitignored.
 - **Python 3.11 or higher**
 - A [free Box developer account](https://account.box.com/signup/developer#ty9l3),
   or a Box account with access to the Box Developer Console
-- An [Okta Customer Identity (Auth0)](https://developer.okta.com/signup/)
-  account with permission to create applications and users. Setup step 3
-  covers signing up if you do not have one.
+- An Okta administrator for your company Okta org, with permission to
+  create app integrations and people. Setup step 3 uses the Okta Admin
+  Console.
 - A Box Platform App that uses **Client Credentials Grant (CCG)**
   authentication. You configure and authorize it in setup step 6, so you
   can start without it.
-
-Do **not** use the Workforce Identity **Integrator Free Plan**. That
-product's Admin Console has no **Regular Web Application** type.
 
 ## How it works
 
@@ -85,6 +82,12 @@ A single request flows through four stages:
 The lookup is what makes the flow repeatable. Because
 `external_app_user_id` is stored on the Box user and is searchable, the
 app never needs its own mapping table.
+
+The lookup and the create are separate requests. Two first sign-ins at
+the same time can each see no user and each create one. Box does not
+require `external_app_user_id` to be unique. The sample stops when more
+than one Box user matches that Okta ID, so it does not choose between
+them.
 
 Use `sub` rather than username or email as the binding value. It never
 changes for a given Okta user, so renaming someone in Okta does not
@@ -111,48 +114,46 @@ strand their Box account.
    python -m pip install -r requirements.txt
    ```
 
-   Install exactly one Box package: `boxsdk` v10 or later. After activation, `which python` points at
+   Install exactly one Box package: `boxsdk` v10 or later. Do not also
+   install `box-sdk-gen` — both ship the `box_sdk_gen` module and
+   conflict. After activation, `which python` points at
    `.venv/bin/python`. Open a new terminal and run
    `source .venv/bin/activate` again before you install packages or
    start Flask.
 
 3. **Create the Okta app integration**
 
-   If you do not have an account yet, go to the
-   [Okta sign-up page](https://developer.okta.com/signup/) and create an
-   Okta Customer Identity account. That account opens the Auth0
-   dashboard.
+   Sign in to your company Okta org and select **Admin**. You need
+   permission to create an app integration.
 
-   After you log in, select **Applications** > **Applications**. Select
-   **Create Application**. In the dialog, select **Regular Web
-   Application**.
+   Go to **Applications and Resources** > **Applications**. Select
+   **Create App Integration**. Select **OIDC - OpenID Connect** as the
+   sign-in method, then **Web Application** as the app type. Select
+   **Next**.
 
-   On the application **Settings** page, confirm **Allow this
-   application to identify the user** is enabled under **OpenID Connect
-   Settings**. Under **Advanced Settings**, select **Authorization
-   Code** as the grant type.
+   Set these values:
 
-   Then set these values:
+   - **App integration name**: any name you like
+   - **Client definition**: **Use Okta-generated client ID**
+   - **Grant type**: **Authorization Code**
+   - **Sign-in redirect URIs**: `http://127.0.0.1:5000/authorize`
+   - **Sign-out redirect URIs**: `http://127.0.0.1:5000/`
+   - **Controlled access**: **Allow everyone in your organization to
+     access**, or limit access and assign the test user from step 5
 
-   - **Name**: any name you like
-   - **Allowed Callback URLs**: `http://127.0.0.1:5000/authorize`
-   - **Allowed Logout URLs**: `http://127.0.0.1:5000/`
+   Select **Save**.
 
-   On the **Login Experience** tab, select **Individuals** or **Both**.
-
-   Match **Allowed Callback URLs** exactly, including `http` and the
-   port. **Application Login URI** is a different field. Leave it empty.
+   Match **Sign-in redirect URIs** exactly, including `http` and the
+   port. A person who is not assigned to the app cannot sign in. If you
+   skip assignment while you create the app, assign the test user on the
+   **Assignments** tab before you run it.
 
    `/authorize` is where the Flask OIDC connector receives the response
    from Okta. The connector also registers `/login` and `/logout`.
-
-   Open the **Connections** tab and turn on
-   **Username-Password-Authentication**. Save your changes.
-
-   This dashboard has no **Assignments** tab. Leave the application
-   unassigned. Choosing **Business** on **Login Experience** accepts
-   organization users only, so a user you create under **User
-   Management** cannot sign in.
+   `/logout` only clears the Flask cookie. `/sign-out` also ends the
+   Okta session. **Sign-out redirect URIs** must include
+   `http://127.0.0.1:5000/`, because that is where Okta returns after
+   logout.
 
 4. **Copy Okta credentials**
 
@@ -160,39 +161,43 @@ strand their Box account.
    cp client_secrets.json.example client_secrets.json
    ```
 
-   You need three values from the same application. Open
-   **Applications** > **Applications**, select the application, and stay
-   on the **Settings** tab. Under **Basic Information**, copy
-   **Domain**, **Client ID**, and **Client Secret**. **Domain** is the
-   tenant host, such as `dev-example.us.auth0.com`, and it is listed
-   only in that section. The client ID and client secret are also on the
-   **Credentials** tab.
+   You need the client ID, the client secret, and the issuer from the
+   same application. Stay on the application **General** tab. Under
+   **Client Credentials**, copy **Client ID** and **Client Secret** and
+   paste them into `client_secrets.json`.
 
-   | Field | Value |
-   | --- | --- |
-   | `client_id` | **Client ID** under **Basic Information** |
-   | `client_secret` | **Client Secret** under **Basic Information** |
-   | `issuer` | `https://` + **Domain** under **Basic Information** |
+   The issuer is an Okta authorization server. Use the host in the Okta
+   Admin Console address bar. If that address is
+   `https://{yourOktaDomain}-admin.okta.com/...`, drop `-admin`. The
+   issuer is `https://{yourOktaDomain}`. Open its discovery URL in a
+   browser and confirm the page returns JSON. Use the issuer for the URL
+   that returns JSON.
 
-   For a domain of `dev-example.us.auth0.com`, the finished file looks
-   like this:
+   | Authorization server | Issuer | Discovery URL |
+   | --- | --- | --- |
+   | Org authorization server | `https://{yourOktaDomain}` | `https://{yourOktaDomain}/.well-known/openid-configuration` |
+   | Default custom authorization server | `https://{yourOktaDomain}/oauth2/default` | `https://{yourOktaDomain}/oauth2/default/.well-known/openid-configuration` |
+
+   `{yourOktaDomain}` is the host in your Admin Console URL, such as
+   `example.okta.com`.
+
+   For the org authorization server on `example.okta.com`, the finished
+   file looks like this:
 
    ```json
    {
      "web": {
-       "client_id": "y0exampleClientId",
-       "client_secret": "example-auth0-client-secret",
-       "issuer": "https://dev-example.us.auth0.com"
+       "client_id": "0oaexampleClientId",
+       "client_secret": "example-okta-client-secret",
+       "issuer": "https://example.okta.com"
      }
    }
    ```
 
-   Leave `.okta.com` and `/oauth2/default` off the issuer. Flask loads
-   `{issuer}/.well-known/openid-configuration` at sign-in and discovers
-   the other Okta URLs from that document. A Workforce issuer returns
-   401, and the browser displays an internal server error on `/login`.
-   Open the discovery URL and confirm it returns JSON, then restart
-   Flask.
+   Flask loads `{issuer}/.well-known/openid-configuration` at sign-in
+   and discovers the other Okta URLs from that document. A discovery URL
+   that does not return JSON makes `/login` fail. After you edit
+   `client_secrets.json`, restart Flask.
 
    `client_secrets.json` is one JSON object. It starts with `{` and ends
    with `}`. Flask reads it at startup, and a missing brace raises
@@ -203,15 +208,22 @@ strand their Box account.
 
 5. **Create a test Okta user**
 
-   1. Go to **User Management** > **Users**.
-   2. Select **Create User**.
-   3. Enter an email address for the user you want to create.
-   4. Set a password for the user.
+   1. Go to **Directory** > **People**.
+   2. Select **Add Person**.
+   3. Enter a first name, a last name, and a username. Use an email
+      address as the username.
+   4. Select **I will set password**, but don't select the **User must
+      change password on first login** option.
    5. Select **Save**.
 
-   On the next page, set a first name and a last name.
-   `create_user` reads the `name` claim. Okta includes that claim only
-   when both names are set, and the first sign-in fails without it.
+   `create_user` reads the `name` claim. Okta includes that claim when
+   the profile has a first name and a last name and the app requests the
+   `profile` scope. The first sign-in fails without it.
+
+   If you did not allow everyone in the org to access the app, select
+   the user you just created, select the **Assign Application** tab,
+   select **Assign** next to your application name, and then select
+   **Save and Go Back**.
 
    Setting a password as the administrator keeps testing quick, but do
    not carry this practice into production.
@@ -224,14 +236,22 @@ strand their Box account.
    4. Select **Server** as the application type and **Client Credentials
       Grant (CCG)** as the authentication method.
    5. Select **Create**.
-   6. In **Application Scopes**, enable at least **Read and write all
-      files and folders stored in Box** and **Manage Users**.
-   7. In **Additional Configuration**, enable **Generate user access
+   6. In **App Access Level**, select **App Access Only**.
+   7. In **Administrative Actions**, enable **Manage Users**.
+   8. In **Additional Configuration**, enable **Generate user access
       tokens**.
-   8. Select **Save**.
+   9. Select **Save**.
 
    To reuse an existing Client Credentials Grant application, confirm
    those same settings on its **Configuration** page.
+
+   **Generate user access tokens** lets this client secret mint a token
+   for a user. That stays limited to App Users the app created while
+   **App Access Level** is **App Access Only**. If you switch the app to
+   **App + Enterprise Access**, the same client secret can act as
+   managed users in the enterprise. Leave the access level on **App
+   Access Only**. Do not enable **Read and write all files** for this
+   demo.
 
    A new application cannot call the Box API until an enterprise admin
    authorizes it. Follow
@@ -259,15 +279,53 @@ strand their Box account.
    box_client_id = 'YOUR_BOX_CLIENT_ID'
    box_client_secret = 'YOUR_BOX_CLIENT_SECRET'
    box_enterprise_id = 'YOUR_BOX_ENTERPRISE_ID'
+   okta_user_id = ''
+   okta_user_name = ''
    ```
+
+   Leave `okta_user_id` and `okta_user_name` empty unless you use the seed
+   script. Only that script reads them.
 
    > **Never commit `config.py`.** It is already in `.gitignore`.
 
+7. **Create the App User before first sign-in (optional)**
+
+   Skip this step to let the app create the Box user on the first
+   sign-in. To create that App User before you start Flask, set
+   `okta_user_id` and `okta_user_name` in `config.py`. `okta_user_id` is
+   the Okta user ID, which this app stores as the `sub` claim. In the
+   Okta Admin Console, open the person under **Directory** > **People**.
+   The user ID is the `00u` value in the page URL. `okta_user_name` is
+   the name stored on the Box user.
+
+   `seed.py` authenticates as your application's service account, the
+   same way `server.py` does. Because the service account creates the
+   App User, you do not share anything with it. The script:
+
+   - Reuses the App User whose `external_app_user_id` equals
+     `okta_user_id`, or creates one.
+   - Stops when more than one Box user has that Okta ID.
+
+   It needs the **Manage users** scope from step 6. Leave **App Access
+   Only** as it is. This script creates an App User, so it does not
+   need **App + Enterprise Access**. The script finds the existing App
+   User by Okta ID, so you can run it again safely.
+
 ## Run
 
-With the virtual environment still active, start the server from your
-application directory. `python -m flask` uses the venv's Python, so the
-`flask` executable does not need to be on your `PATH`:
+With the virtual environment still active, start from your application
+directory. `python -m flask` uses the venv's Python, so the `flask`
+executable does not need to be on your `PATH`. If you set
+`okta_user_id`, run the seed script, then Flask:
+
+```bash
+source .venv/bin/activate
+python3 seed.py
+python -m flask --app server.py run
+```
+
+When `okta_user_id` is empty, skip `seed.py`. The app creates the Box
+user on the first sign-in:
 
 ```bash
 source .venv/bin/activate
@@ -286,32 +344,44 @@ address in a browser. Because no one is signed in yet, the OIDC
 connector sends you to the Okta sign-in form.
 
 Sign in with the test user you created in step 5. On this first
-sign-in, no Box user carries that Okta ID yet, so the app creates one
-and the browser displays:
+sign-in, when you skipped the seed script, no Box user carries that
+Okta ID yet, so the app creates one and then calls Box as that user.
+The browser displays both lines:
 
 ```text
 New user created: Test User
+Hello Test User
 ```
 
-Reload the page. This time the lookup finds the Box user, the app acts
-as them, and the browser displays:
+If you ran `seed.py` first, the App User already exists, so the
+browser displays only `Hello`.
+
+If **Generate user access tokens** is off, or the app was not
+reauthorized after you enabled it, this first response fails. A page
+that only says `New user created` has not called Box as that user yet.
+
+Reload the page. The lookup finds the Box user, the app acts as them
+again, and the browser displays:
 
 ```text
 Hello Test User
 ```
 
-Seeing the second message confirms the whole chain: Okta authenticated
-the person, Box resolved them to an App User, and the app called the
-Box API with a token scoped to that user.
+Seeing `Hello` confirms the whole chain: Okta authenticated the person,
+Box resolved them to an App User, and the app called the Box API with a
+token scoped to that user.
 
-To run the sign-in from the beginning again, go to
-`http://127.0.0.1:5000/logout` to clear the session, then open
-`http://127.0.0.1:5000/` once more.
+To see the sign-in form again, open `http://127.0.0.1:5000/sign-out`.
+That ends the Flask session and the Okta session, then returns to
+`http://127.0.0.1:5000/`. Opening `/logout` only clears the Flask
+cookie, and Okta signs you back in without the form.
 
-Keep the app on port **5000**. Okta's **Allowed Callback URLs** must
+Keep the app on port **5000**. Okta's **Sign-in redirect URIs** must
 match `http://127.0.0.1:5000/authorize` exactly. If you see `Address
 already in use`, stop the other process (`lsof -nP -iTCP:5000
 -sTCP:LISTEN`) rather than changing the port.
+
+While you test, complete the first sign-in once, from one browser.
 
 ## How the code works
 
@@ -320,43 +390,51 @@ already in use`, stop the other process (`lsof -nP -iTCP:5000
    `openid profile` scopes return the permanent `sub` ID and the `name`
    claim.
 3. `Box.validate_user` searches enterprise users for
-   `external_app_user_id` equal to that `sub`.
+   `external_app_user_id` equal to that `sub`. If more than one user
+   matches, it stops instead of picking one.
 4. If no match exists, `create_user` provisions an App User
    (`is_platform_access_only=True`) and stamps the same `sub` onto it.
+   The same request then calls `authenticate_as_user` so the first page
+   includes `Hello`.
 5. If a user exists, `authenticate_as_user` requests a
    [user-scoped CCG token](https://developer.box.com/guides/authentication/client-credentials)
-   with `with_user_subject` and calls `users.get_user_me()` to confirm
-   it.
+   with `with_user_subject` and calls `users.get_user_me()`.
+6. `/sign-out` reads the raw ID token from the Flask session, clears
+   that session, then sends the browser to Okta's
+   `end_session_endpoint` with `id_token_hint`.
 
 `is_platform_access_only=True` is the flag that creates an App User.
-Indent `authenticate_as_user` at the same level as `create_user`. A
-method at the left margin is not part of the class, and the next
-request returns an internal server error because `box.validate_user`
-cannot call it.
+Keep `authenticate_as_user` indented at the same level as
+`create_user`. A method at the left margin is not part of the class,
+and the next request returns an internal server error because
+`validate_user` cannot call it.
 
 ## Security notes
 
 - Keep the Box client secret, Okta client secret, and Flask session key
   server-side. Do not commit `config.py` or `client_secrets.json`.
-- App Users belong to your application and cannot sign in to Box
-  directly. Grant only the scopes this sample needs (**Manage Users**
-  plus read/write files, and **Generate user access tokens**).
+- Leave **App Access Level** on **App Access Only**. With **Generate
+  user access tokens**, **App + Enterprise Access** lets the client
+  secret act as managed users.
 - Serve the app over HTTPS anywhere other than your own machine, and
-  update **Allowed Callback URLs** and **Allowed Logout URLs** to the
-  `https://` address at the same time.
+  update **Sign-in redirect URIs** and **Sign-out redirect URIs** to
+  the `https://` address at the same time.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| Okta rejects the sign-in or redirects to an error page | Compare **Allowed Callback URLs** with `http://127.0.0.1:5000/authorize`, and leave **Application Login URI** empty. Confirm **Authorization Code** is a selected grant type. |
-| Okta signs the user in but denies access to the app | On the application, turn on **Username-Password-Authentication** and set **Login Experience** to **Individuals** or **Both**. |
-| The connector cannot reach the Okta endpoints | Open `{issuer}/.well-known/openid-configuration`. A 401 means `issuer` still points at a Workforce authorization server. Leave `.okta.com` and `/oauth2/default` off the issuer. After you edit `client_secrets.json`, restart Flask. |
-| The Box user is created with a missing or wrong name | Give the test user a first and last name, confirm `OIDC_SCOPES` is `'openid profile'`, then sign out and sign in again. |
+| Okta rejects the sign-in or redirects to an error page | Compare **Sign-in redirect URIs** with `http://127.0.0.1:5000/authorize`. Confirm **Authorization Code** is a selected grant type. Confirm the person is assigned to the app, or that everyone in the org can access it. |
+| Okta signs the user in but denies access to the app | Assign the test user on the **Assignments** tab, or set **Controlled access** to **Allow everyone in your organization to access**. |
+| The connector cannot reach the Okta endpoints | Open `{issuer}/.well-known/openid-configuration`. It has to return JSON. After you edit `client_secrets.json`, restart Flask. |
+| The Box user is created with a missing or wrong name | Give the test user a first and last name, confirm `OIDC_SCOPES` is `'openid profile'`, then open `/sign-out` and sign in again. |
+| Sign-out does not display the Okta form | Open `/sign-out`, not `/logout`. `/logout` only clears the Flask cookie. `http://127.0.0.1:5000/` has to be listed under **Sign-out redirect URIs**. |
 | Box rejects the user search or user creation | An admin has not authorized the app, or **Manage Users** is off. Authorize the app, or enable the scope and [reauthorize](https://developer.box.com/guides/authorization/platform-app-approval). |
 | `invalid_grant` / Box client cannot authenticate | Confirm `box_client_id`, `box_client_secret`, and `box_enterprise_id` in `config.py` match **App Details** and **Properties** on the **Configuration** tab. |
 | A new Box user is created on every sign-in | Confirm `create_user` sets `external_app_user_id` to the `sub` claim and that `validate_user` searches for that same value. |
-| Acting as the user fails, even though the user exists | Enable **Generate user access tokens**, save, then reauthorize the app. |
+| More than one Box user is bound to this Okta ID | Two sign-ins created two Box users with the same Okta ID. Delete the extra App User in the Box Admin Console, then sign in once. |
+| Acting as the user fails, even though the user exists | Enable **Generate user access tokens**, save, then reauthorize the app. A first page that only says `New user created` has not made this call yet. |
+| `Set okta_user_id and okta_user_name in config.py before you run seed.py.` | Fill those two fields in `config.py`. `okta_user_id` is the `00u` value in the person's Okta URL. Leave them empty and skip `seed.py` to create the user on first sign-in. |
 | `ModuleNotFoundError: config` | Copy `config.py.example` to `config.py` and fill in your Box credentials. |
 | `env: flask: No such file or directory` | Activate the venv (`source .venv/bin/activate`) and run `python -m flask --app server.py run`. |
 | `Address already in use` / port 5000 | Stop the other process: `lsof -nP -iTCP:5000 -sTCP:LISTEN`. On macOS, AirPlay Receiver can also claim 5000. |
@@ -367,8 +445,13 @@ cannot call it.
 - Load the credentials from environment variables or a secrets manager,
   and generate the Flask session key randomly per deployment.
 - Serve the app over HTTPS anywhere other than your own machine. Update
-  **Allowed Callback URLs** and **Allowed Logout URLs** to the
+  **Sign-in redirect URIs** and **Sign-out redirect URIs** to the
   `https://` address at the same time, since Okta matches them exactly.
+- The sample searches, and if it finds nobody, it creates a user.
+  Nothing in that sequence stops a second request from creating another
+  user with the same Okta ID. In production, create the user in one
+  place, search again, and stop when the lookup returns more than one
+  user.
 - Resolve the Box user once per session and cache the ID, so the
   enterprise-user search runs only at first sign-in.
 - Give new App Users the folder structure and collaborations they need
