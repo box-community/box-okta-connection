@@ -18,7 +18,8 @@ This is the companion repository to the tutorial:
 **[Connect Okta identities to Box App Users](https://developer.box.com/tutorials/connect-okta-to-app-users)**.
 
 To keep the focus on the identity flow, this app has no user interface.
-It returns plain text to the browser and writes progress to the terminal.
+`/box_auth` returns `text/plain` so the browser keeps line breaks, and
+the app writes progress to the terminal.
 
 ## What it does
 
@@ -306,7 +307,7 @@ strand their Box account.
      `okta_user_id`, or creates one.
    - Stops when more than one Box user has that Okta ID.
 
-   It needs the **Manage users** scope from step 6. Leave **App Access
+   It needs the **Manage Users** scope from step 6. Leave **App Access
    Only** as it is. This script creates an App User, so it does not
    need **App + Enterprise Access**. The script finds the existing App
    User by Okta ID, so you can run it again safely.
@@ -376,10 +377,11 @@ That ends the Flask session and the Okta session, then returns to
 `http://127.0.0.1:5000/`. Opening `/logout` only clears the Flask
 cookie, and Okta signs you back in without the form.
 
-Keep the app on port **5000**. Okta's **Sign-in redirect URIs** must
-match `http://127.0.0.1:5000/authorize` exactly. If you see `Address
-already in use`, stop the other process (`lsof -nP -iTCP:5000
--sTCP:LISTEN`) rather than changing the port.
+Keep the app on port **5000** unless you also change Okta's redirect
+URIs. If you see `Address already in use`, stop the other process or
+turn off AirPlay Receiver (see Troubleshooting). To use another port,
+run `flask run --port 5001`, then change the port in both Okta redirect
+URIs and in `post_logout_redirect_uri` in `server.py`.
 
 While you test, complete the first sign-in once, from one browser.
 
@@ -390,17 +392,20 @@ While you test, complete the first sign-in once, from one browser.
    `openid profile` scopes return the permanent `sub` ID and the `name`
    claim.
 3. `Box.validate_user` searches enterprise users for
-   `external_app_user_id` equal to that `sub`. If more than one user
-   matches, it stops instead of picking one.
+   `external_app_user_id` equal to that `sub`. It treats a missing
+   `entries` list as empty (`users.entries or []`). If more than one
+   user matches, it stops instead of picking one.
 4. If no match exists, `create_user` provisions an App User
    (`is_platform_access_only=True`) and stamps the same `sub` onto it.
-   The same request then calls `authenticate_as_user` so the first page
-   includes `Hello`.
+   The same request then calls `authenticate_as_user`. Both lines are
+   one `text/plain` response, so the browser keeps the line break. If
+   the call as that user fails, the request errors and the browser does
+   not show `New user created`.
 5. If a user exists, `authenticate_as_user` requests a
    [user-scoped CCG token](https://developer.box.com/guides/authentication/client-credentials)
    with `with_user_subject` and calls `users.get_user_me()`.
-6. `/sign-out` reads the raw ID token from the Flask session, clears
-   that session, then sends the browser to Okta's
+6. `/sign-out` reads `id_token` from the Okta token response in the
+   Flask session, clears that session, then sends the browser to Okta's
    `end_session_endpoint` with `id_token_hint`.
 
 `is_platform_access_only=True` is the flag that creates an App User.
@@ -433,11 +438,11 @@ and the next request returns an internal server error because
 | `invalid_grant` / Box client cannot authenticate | Confirm `box_client_id`, `box_client_secret`, and `box_enterprise_id` in `config.py` match **App Details** and **Properties** on the **Configuration** tab. |
 | A new Box user is created on every sign-in | Confirm `create_user` sets `external_app_user_id` to the `sub` claim and that `validate_user` searches for that same value. |
 | More than one Box user is bound to this Okta ID | Two sign-ins created two Box users with the same Okta ID. Delete the extra App User in the Box Admin Console, then sign in once. |
-| Acting as the user fails, even though the user exists | Enable **Generate user access tokens**, save, then reauthorize the app. A first page that only says `New user created` has not made this call yet. |
+| Acting as the user fails, even though the user exists | Enable **Generate user access tokens**, save, then reauthorize the app. If that call fails, the browser shows an error. The Box user can already exist, so the next sign-in looks that user up and calls Box as them. |
 | `Set okta_user_id and okta_user_name in config.py before you run seed.py.` | Fill those two fields in `config.py`. `okta_user_id` is the `00u` value in the person's Okta URL. Leave them empty and skip `seed.py` to create the user on first sign-in. |
 | `ModuleNotFoundError: config` | Copy `config.py.example` to `config.py` and fill in your Box credentials. |
 | `env: flask: No such file or directory` | Activate the venv (`source .venv/bin/activate`) and run `python -m flask --app server.py run`. |
-| `Address already in use` / port 5000 | Stop the other process: `lsof -nP -iTCP:5000 -sTCP:LISTEN`. On macOS, AirPlay Receiver can also claim 5000. |
+| `Address already in use` / port 5000 / `403 Forbidden` | On macOS 12 and later, AirPlay Receiver listens on port 5000. Turn it off in **System Settings** > **General** > **AirDrop & Handoff**, or stop the other process (`lsof -nP -iTCP:5000 -sTCP:LISTEN`). To use another port, run `flask run --port 5001`, then change the port in both Okta redirect URIs and in `post_logout_redirect_uri` in `server.py`. |
 | `JSONDecodeError: Extra data` | `client_secrets.json` must be a single JSON object (one `{` … `}`). |
 
 ## Scaling to production

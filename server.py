@@ -2,7 +2,7 @@ import json
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from flask import Flask, g, redirect, session, url_for
+from flask import Flask, Response, g, redirect, session, url_for
 from flask_oidc import OpenIDConnect
 from box_sdk_gen import BoxClient, BoxCCGAuth, CCGConfig
 
@@ -28,20 +28,16 @@ def start():
 @oidc.require_login
 def box_auth():
     box = Box()
-    return box.validate_user(g.oidc_user.profile)
+    return Response(box.validate_user(g.oidc_user.profile), mimetype='text/plain')
 
 
 # End the Flask session and the Okta session
 @app.route('/sign-out')
 def sign_out():
     token = session.get('oidc_auth_token')
-    if isinstance(token, str):
-        token = json.loads(token)
     if not isinstance(token, dict):
         token = {}
-    id_token = token.get('id_token_jwt')
-    if not isinstance(id_token, str):
-        id_token = token.get('id_token')
+    id_token = token.get('id_token')
     if not isinstance(id_token, str):
         id_token = ''
     session.pop('oidc_auth_token', None)
@@ -73,15 +69,16 @@ class Box(object):
         users = self.box_client.users.get_users(
             external_app_user_id=okta_user['sub']
         )
+        entries = users.entries or []
 
-        if len(users.entries) > 1:
+        if len(entries) > 1:
             return "More than one Box user is bound to this Okta ID."
 
-        if not users.entries:
+        if not entries:
             user = self.create_user(okta_user)
             return f"New user created: {user.name}\n{self.authenticate_as_user(user)}"
 
-        return self.authenticate_as_user(users.entries[0])
+        return self.authenticate_as_user(entries[0])
 
     # Create a Box App User bound to this Okta user
     def create_user(self, okta_user):
