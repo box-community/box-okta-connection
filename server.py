@@ -1,16 +1,18 @@
 import json
+import os
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+from dotenv import load_dotenv
 from flask import Flask, Response, g, redirect, session, url_for
 from flask_oidc import OpenIDConnect
 from box_sdk_gen import BoxClient, BoxCCGAuth, CCGConfig
 
-import config
+load_dotenv()
 
 app = Flask(__name__)
 app.config.update({
-    'SECRET_KEY': config.flask_secret_key,
+    'SECRET_KEY': os.environ['FLASK_SECRET_KEY'],
     'OIDC_CLIENT_SECRETS': './client_secrets.json',
     'OIDC_SCOPES': 'openid profile'
 })
@@ -57,9 +59,9 @@ def sign_out():
 class Box(object):
     def __init__(self):
         ccg_config = CCGConfig(
-            client_id=config.box_client_id,
-            client_secret=config.box_client_secret,
-            enterprise_id=config.box_enterprise_id,
+            client_id=os.environ['BOX_CLIENT_ID'],
+            client_secret=os.environ['BOX_CLIENT_SECRET'],
+            enterprise_id=os.environ['BOX_ENTERPRISE_ID'],
         )
         self.auth = BoxCCGAuth(config=ccg_config)
         self.box_client = BoxClient(auth=self.auth)
